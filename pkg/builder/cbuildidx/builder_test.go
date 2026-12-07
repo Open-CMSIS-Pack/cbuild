@@ -7,6 +7,7 @@
 package cbuildidx
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/Open-CMSIS-Pack/cbuild/v2/pkg/inittest"
 	utils "github.com/Open-CMSIS-Pack/cbuild/v2/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const testRoot = "../../../test"
@@ -615,6 +617,61 @@ func TestCMakeSupport(t *testing.T) {
 		err := b.Build()
 		assert.Nil(err)
 	})
+}
+
+func TestCMakePresetCompileCommands(t *testing.T) {
+	for _, pathType := range []string{"relative", "absolute", "pack root"} {
+		t.Run(pathType, func(t *testing.T) {
+			dir := t.TempDir()
+			binaryDir := filepath.Join(dir, "preset build")
+			presetPath := "../preset build"
+			switch pathType {
+			case "absolute":
+				presetPath = filepath.ToSlash(binaryDir)
+			case "pack root":
+				t.Setenv("CMSIS_PACK_ROOT", dir)
+				presetPath = "${CMSIS_PACK_ROOT}/preset build"
+			}
+
+			cbuild := filepath.Join(dir, "context", "native.cbuild.yml")
+			outDir := filepath.Join(dir, "context", "out")
+			require.NoError(t, os.MkdirAll(outDir, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(outDir, "compile_commands.json"), []byte("[]"), 0600))
+			metadata := fmt.Sprintf(`build:
+  output-dirs:
+    outdir: out
+  cmake:
+    preset:
+      binary-dir: %q
+`, presetPath)
+			require.NoError(t, os.WriteFile(cbuild, []byte(metadata), 0600))
+			index := filepath.Join(dir, "native.cbuild-idx.yml")
+			require.NoError(t, os.WriteFile(index, []byte(`build-idx:
+  cbuilds:
+    - cbuild: context/native.cbuild.yml
+      cmake: true
+      project: native
+      configuration: .Debug+CM0
+`), 0600))
+
+			b := CbuildIdxBuilder{builder.BuilderParams{InputFile: index, BuildContext: "other.Debug+CM0"}}
+			found, _ := b.GetCMakeBuildInfo()
+			require.False(t, found)
+
+			require.NoError(t, os.Mkdir(binaryDir, 0755))
+			source := filepath.ToSlash(filepath.Join(dir, "native", "main.c"))
+			database := fmt.Sprintf(`[{"file":%q}]`, source)
+			require.NoError(t, os.WriteFile(filepath.Join(binaryDir, "compile_commands.json"), []byte(database), 0600))
+			found, info := b.GetCMakeBuildInfo()
+			require.True(t, found)
+			require.Len(t, info, 1)
+			require.NoError(t, utils.AddCMakeFilesToCbuild(info[0]))
+			content, err := os.ReadFile(cbuild)
+			require.NoError(t, err)
+			assert.Contains(t, string(content), "group: CMake Sources")
+			assert.Contains(t, string(content), "file: ../native/main.c")
+		})
+	}
 }
 
 func TestCMakeSupportMultipleContexts(t *testing.T) {

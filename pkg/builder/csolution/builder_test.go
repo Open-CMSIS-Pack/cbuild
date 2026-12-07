@@ -17,6 +17,7 @@ import (
 	"github.com/Open-CMSIS-Pack/cbuild/v2/pkg/inittest"
 	"github.com/Open-CMSIS-Pack/cbuild/v2/pkg/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const testRoot = "../../../test"
@@ -855,6 +856,48 @@ func TestCleanTmpOut(t *testing.T) {
 
 		_ = os.RemoveAll(tmpDir)
 	})
+}
+
+func TestCleanPresetBuilds(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "native source")
+	require.NoError(t, os.Mkdir(source, 0700))
+	cmake := filepath.Join(dir, "cmake"+configs.BinExtn)
+	require.NoError(t, os.WriteFile(cmake, nil, 0600))
+	require.NoError(t, os.Chmod(cmake, 0700))
+	t.Setenv("PATH", dir)
+
+	idxFile := filepath.Join(dir, "sample.cbuild-idx.yml")
+	require.NoError(t, os.WriteFile(idxFile, []byte(`build-idx:
+  cbuilds:
+    - cbuild: sample.cbuild.yml
+      cmake: true
+      project: sample
+      configuration: .Debug+Target
+`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sample.cbuild.yml"), []byte(`build:
+  cmake:
+    source: native source
+    preset:
+      configure: configure-debug
+      build: build-debug
+      binary-dir: native source
+`), 0600))
+
+	runner := &RunnerMockWithArgCapture{}
+	b := CSolutionBuilder{BuilderParams: builder.BuilderParams{Runner: runner}}
+	contexts := []string{"sample.Debug+Target"}
+	require.NoError(t, b.cleanPresetBuilds(idxFile, contexts))
+	assert.Empty(t, runner.capturedArgs)
+
+	cache := filepath.Join(source, "CMakeCache.txt")
+	require.NoError(t, os.WriteFile(cache, nil, 0600))
+	require.NoError(t, b.cleanPresetBuilds(idxFile, []string{"sample.Release+Target"}))
+	assert.Empty(t, runner.capturedArgs)
+
+	require.NoError(t, b.cleanPresetBuilds(idxFile, contexts))
+	assert.Equal(t, []string{"-E", "chdir", source, cmake, "--build", "--preset", "build-debug", "--target", "clean"}, runner.capturedArgs)
+	assert.FileExists(t, cache)
 }
 
 func TestRunCSolutionQuietMode(t *testing.T) {
