@@ -7,7 +7,9 @@
 package csolution
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -63,11 +65,12 @@ func (r RunnerMock) ExecuteCommand(program string, quiet bool, args ...string) (
 type RunnerMockWithArgCapture struct {
 	capturedArgs []string
 	output       string
+	err          error
 }
 
 func (r *RunnerMockWithArgCapture) ExecuteCommand(program string, quiet bool, args ...string) (string, error) {
 	r.capturedArgs = args
-	return r.output, nil
+	return r.output, r.err
 }
 
 func TestListContexts(t *testing.T) {
@@ -928,6 +931,84 @@ func TestCleanPresetBuilds(t *testing.T) {
 		assert.NotContains(t, runner.capturedArgs, "clean")
 		assert.NoFileExists(t, outCache)
 	})
+
+	t.Run("invalid preset build directory", func(t *testing.T) {
+		invalidCbuild := strings.Replace(cbuild, "binary-dir: native source", `binary-dir: "native\x00source"`, 1)
+		require.NoError(t, os.WriteFile(cbuildFile, []byte(invalidCbuild), 0600))
+		require.ErrorContains(t, b.Clean(), `check CMake build tree for "sample.Debug+Target"`)
+	})
+
+	require.NoError(t, os.WriteFile(cbuildFile, []byte(cbuild), 0600))
+	t.Run("CMake unavailable", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		err := b.Clean()
+		require.ErrorContains(t, err, `find CMake to clean "sample.Debug+Target"`)
+		require.ErrorIs(t, err, exec.ErrNotFound)
+	})
+
+	t.Run("clean command failed", func(t *testing.T) {
+		cleanErr := errors.New("clean failed")
+		runner := &RunnerMockWithArgCapture{err: cleanErr}
+		failingBuilder := b
+		failingBuilder.Runner = runner
+		err := failingBuilder.cleanPresetBuilds(idxFile, contexts)
+		require.ErrorContains(t, err, `clean CMake preset "build-debug" for "sample.Debug+Target"`)
+		require.ErrorIs(t, err, cleanErr)
+		assert.Equal(t, cleanArgs, runner.capturedArgs)
+	})
+}
+
+func TestCleanPresetBuildsMetadata(t *testing.T) {
+	contexts := []string{"sample.Debug+Target"}
+	b := CSolutionBuilder{}
+	t.Run("missing index", func(t *testing.T) {
+		idxFile := filepath.Join(t.TempDir(), "sample.cbuild-idx.yml")
+		require.ErrorIs(t, b.cleanPresetBuilds(idxFile, contexts), os.ErrNotExist)
+	})
+
+	const index = `build-idx:
+  cbuilds:
+    - cbuild: sample.cbuild.yml
+      cmake: true
+      project: sample
+      configuration: .Debug+Target
+`
+
+	for _, tc := range []struct {
+		name     string
+		metadata string
+		wantErr  string
+	}{
+		{name: "missing build metadata"},
+		{name: "no preset", metadata: "build: {cmake: {source: native}}\n"},
+		{
+			name:     "malformed build metadata",
+			metadata: "build: [",
+			wantErr:  `read build metadata for "sample.Debug+Target"`,
+		},
+		{
+			name:     "incomplete preset",
+			metadata: "build: {cmake: {source: native, preset: {build: build-debug}}}\n",
+			wantErr:  `incomplete CMake preset metadata for "sample.Debug+Target"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			idxFile := filepath.Join(dir, "sample.cbuild-idx.yml")
+			require.NoError(t, os.WriteFile(idxFile, []byte(index), 0600))
+			if tc.metadata != "" {
+				cbuildFile := filepath.Join(dir, "sample.cbuild.yml")
+				require.NoError(t, os.WriteFile(cbuildFile, []byte(tc.metadata), 0600))
+			}
+
+			err := b.cleanPresetBuilds(idxFile, contexts)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestRunCSolutionQuietMode(t *testing.T) {
