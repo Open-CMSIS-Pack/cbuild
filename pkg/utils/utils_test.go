@@ -72,6 +72,31 @@ func TestGetDefaultCmsisPackRoot(t *testing.T) {
 	})
 }
 
+func TestResolveCbuildPath(t *testing.T) {
+	dir := t.TempDir()
+	cbuildDir := filepath.Join(dir, "context")
+	packRoot := filepath.Join(dir, "pack root")
+	compilerRoot := filepath.Join(dir, "compiler root")
+	t.Setenv("CMSIS_PACK_ROOT", packRoot)
+	t.Setenv("CMSIS_COMPILER_ROOT", compilerRoot)
+	cbuildFile := filepath.Join(cbuildDir, "native.cbuild.yml")
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{"relative", "./out/../native build", filepath.Join(cbuildDir, "native build")},
+		{"absolute", filepath.ToSlash(dir) + "/out/../native build", filepath.Join(dir, "native build")},
+		{"pack root", "${CMSIS_PACK_ROOT}/native build", filepath.Join(packRoot, "native build")},
+		{"compiler root", "${CMSIS_COMPILER_ROOT}/native build", filepath.Join(compilerRoot, "native build")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, ResolveCbuildPath(cbuildFile, tc.path))
+		})
+	}
+}
+
 func TestParseCbuildCMakeImages(t *testing.T) {
 	assert := assert.New(t)
 	file := filepath.Join(t.TempDir(), "native.cbuild.yml")
