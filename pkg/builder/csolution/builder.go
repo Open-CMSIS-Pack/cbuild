@@ -808,14 +808,6 @@ func (b CSolutionBuilder) Clean() (err error) {
 		}
 	}
 
-	if b.Options.UseCbuild2CMake && (b.Options.Clean || b.Options.Rebuild) {
-		if idxFile, err := b.getIdxFilePath(); err == nil {
-			if err := b.cleanPresetBuilds(idxFile, cleanableContexts); err != nil {
-				return err
-			}
-		}
-	}
-
 	// Clean tmp dir, avoid to delete *.cbuild.yml and *.cbuild-run.yml files
 	if err := utils.DeleteAll(tmpDir, []string{"*.cbuild.yml", "*.cbuild-run.yml"}); err != nil {
 		if !b.Options.Clean {
@@ -844,6 +836,15 @@ func (b CSolutionBuilder) Clean() (err error) {
 				if !b.Options.Clean {
 					log.Warn(err.Error())
 				}
+			}
+		}
+	}
+
+	// Clean any preset trees that remain after tmp and out cleanup.
+	if b.Options.UseCbuild2CMake {
+		if idxFile, err := b.getIdxFilePath(); err == nil {
+			if err := b.cleanPresetBuilds(idxFile, cleanableContexts); err != nil {
+				return err
 			}
 		}
 	}

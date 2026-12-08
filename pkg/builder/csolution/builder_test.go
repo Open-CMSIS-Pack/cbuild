@@ -62,11 +62,12 @@ func (r RunnerMock) ExecuteCommand(program string, quiet bool, args ...string) (
 
 type RunnerMockWithArgCapture struct {
 	capturedArgs []string
+	output       string
 }
 
 func (r *RunnerMockWithArgCapture) ExecuteCommand(program string, quiet bool, args ...string) (string, error) {
 	r.capturedArgs = args
-	return "", nil
+	return r.output, nil
 }
 
 func TestListContexts(t *testing.T) {
@@ -869,20 +870,23 @@ func TestCleanPresetBuilds(t *testing.T) {
 
 	idxFile := filepath.Join(dir, "sample.cbuild-idx.yml")
 	require.NoError(t, os.WriteFile(idxFile, []byte(`build-idx:
+  rebuild: true
   cbuilds:
     - cbuild: sample.cbuild.yml
       cmake: true
       project: sample
       configuration: .Debug+Target
 `), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "sample.cbuild.yml"), []byte(`build:
+	cbuildFile := filepath.Join(dir, "sample.cbuild.yml")
+	cbuild := `build:
   cmake:
     source: native source
     preset:
       configure: configure-debug
       build: build-debug
       binary-dir: native source
-`), 0600))
+`
+	require.NoError(t, os.WriteFile(cbuildFile, []byte(cbuild), 0600))
 
 	runner := &RunnerMockWithArgCapture{}
 	b := CSolutionBuilder{BuilderParams: builder.BuilderParams{Runner: runner}}
@@ -896,8 +900,34 @@ func TestCleanPresetBuilds(t *testing.T) {
 	assert.Empty(t, runner.capturedArgs)
 
 	require.NoError(t, b.cleanPresetBuilds(idxFile, contexts))
-	assert.Equal(t, []string{"-E", "chdir", source, cmake, "--build", "--preset", "build-debug", "--target", "clean"}, runner.capturedArgs)
+	cleanArgs := []string{"-E", "chdir", source, cmake, "--build", "--preset", "build-debug", "--target", "clean"}
+	assert.Equal(t, cleanArgs, runner.capturedArgs)
 	assert.FileExists(t, cache)
+
+	b.InputFile = filepath.Join(dir, "sample.csolution.yml")
+	require.NoError(t, os.WriteFile(b.InputFile, []byte("solution: {}\n"), 0600))
+	b.InstallConfigs = utils.Configurations{BinPath: configs.BinPath, BinExtn: configs.BinExtn, EtcPath: configs.EtcPath}
+	b.Options = builder.Options{UseCbuild2CMake: true, SkipConvert: true, NoDatabase: true}
+	runner.output = contexts[0]
+
+	t.Run("automatic rebuild cleans preset tree", func(t *testing.T) {
+		runner.capturedArgs = nil
+		require.NoError(t, b.Build())
+		assert.Equal(t, cleanArgs, runner.capturedArgs)
+	})
+
+	t.Run("automatic rebuild removes a preset cache in the output directory", func(t *testing.T) {
+		outDir := filepath.Join(dir, "out")
+		require.NoError(t, os.Mkdir(outDir, 0700))
+		outCache := filepath.Join(outDir, "CMakeCache.txt")
+		require.NoError(t, os.WriteFile(outCache, nil, 0600))
+		outCbuild := strings.Replace(cbuild, "binary-dir: native source", "binary-dir: out", 1)
+		require.NoError(t, os.WriteFile(cbuildFile, []byte(outCbuild), 0600))
+
+		require.NoError(t, b.Build())
+		assert.NotContains(t, runner.capturedArgs, "clean")
+		assert.NoFileExists(t, outCache)
+	})
 }
 
 func TestRunCSolutionQuietMode(t *testing.T) {
