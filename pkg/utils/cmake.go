@@ -17,8 +17,20 @@ import (
 )
 
 type CMakeBuildInfo struct {
-	OutDir string
+	OutDir string // CMake build directory containing the compilation database.
 	Cbuild string
+}
+
+func ResolveCbuildPath(cbuildFile, path string) string {
+	roots := strings.NewReplacer(
+		"${CMSIS_PACK_ROOT}", os.Getenv("CMSIS_PACK_ROOT"),
+		"${CMSIS_COMPILER_ROOT}", os.Getenv("CMSIS_COMPILER_ROOT"),
+	)
+	path = roots.Replace(path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(cbuildFile), path)
+	}
+	return filepath.Clean(path)
 }
 
 func AddCMakeFilesToCbuild(cmakeInfo CMakeBuildInfo) error {

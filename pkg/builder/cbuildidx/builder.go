@@ -386,7 +386,11 @@ func (b CbuildIdxBuilder) GetCMakeBuildInfo() (bool, []utils.CMakeBuildInfo) {
 			Cbuild: filepath.Join(basePath, cbuild.Cbuild),
 		}
 		cbuildData, _ := utils.ParseCbuildFile(info.Cbuild)
-		info.OutDir = filepath.ToSlash(filepath.Join(filepath.Dir(info.Cbuild), cbuildData.Build.OutputDirs.Outdir))
+		outDir := cbuildData.Build.OutputDirs.Outdir
+		if preset := cbuildData.Build.CMake.Preset; preset != nil && preset.ResolvedBinaryDir != "" {
+			outDir = preset.ResolvedBinaryDir
+		}
+		info.OutDir = filepath.ToSlash(utils.ResolveCbuildPath(info.Cbuild, outDir))
 		compileCommands := filepath.Join(info.OutDir, "compile_commands.json")
 		isCurrentContext := b.BuildContext == "" || b.BuildContext == context
 		if _, err := os.Stat(compileCommands); isCurrentContext || err == nil {

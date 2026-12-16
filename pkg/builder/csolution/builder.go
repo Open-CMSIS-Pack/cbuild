@@ -840,10 +840,71 @@ func (b CSolutionBuilder) Clean() (err error) {
 		}
 	}
 
+	// Clean any preset trees that remain after tmp and out cleanup.
+	if b.Options.UseCbuild2CMake {
+		if idxFile, err := b.getIdxFilePath(); err == nil {
+			if err := b.cleanPresetBuilds(idxFile, cleanableContexts); err != nil {
+				return err
+			}
+		}
+	}
+
 	if b.Options.Clean {
 		utils.PrintSeparator("-", seplen)
 	}
 	log.Info("clean finished successfully!")
+	return nil
+}
+
+func (b CSolutionBuilder) cleanPresetBuilds(idxFile string, contexts []string) error {
+	index, err := utils.ParseCbuildIndexFile(idxFile)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range index.BuildIdx.Cbuilds {
+		context := entry.Project + entry.Configuration
+		if !entry.CMake || entry.Cbuild == "" || !slices.Contains(contexts, context) {
+			continue
+		}
+		cbuildFile := entry.Cbuild
+		if !filepath.IsAbs(cbuildFile) {
+			cbuildFile = filepath.Join(filepath.Dir(idxFile), cbuildFile)
+		}
+		cbuildData, err := utils.ParseCbuildFile(cbuildFile)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read build metadata for %q: %w", context, err)
+		}
+		native := cbuildData.Build.CMake
+		preset := native.Preset
+		if preset == nil {
+			continue
+		}
+		if native.Source == "" || preset.Build == "" || preset.ResolvedBinaryDir == "" {
+			return fmt.Errorf("incomplete CMake preset metadata for %q", context)
+		}
+
+		utils.UpdateEnvVars(b.InstallConfigs.BinPath, b.InstallConfigs.EtcPath)
+		binaryDir := utils.ResolveCbuildPath(cbuildFile, preset.ResolvedBinaryDir)
+		if _, err := os.Stat(filepath.Join(binaryDir, "CMakeCache.txt")); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("check CMake build tree for %q: %w", context, err)
+		}
+
+		cmake, err := exec.LookPath("cmake")
+		if err != nil {
+			return fmt.Errorf("find CMake to clean %q: %w", context, err)
+		}
+		if _, err := b.Runner.ExecuteCommand(cmake, false, "-E", "chdir", utils.ResolveCbuildPath(cbuildFile, native.Source),
+			cmake, "--build", "--preset", preset.Build, "--target", "clean"); err != nil {
+			return fmt.Errorf("clean CMake preset %q for %q: %w", preset.Build, context, err)
+		}
+	}
 	return nil
 }
 

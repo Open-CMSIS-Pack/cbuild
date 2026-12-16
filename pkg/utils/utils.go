@@ -240,6 +240,10 @@ type Cbuild struct {
 		CMake struct {
 			Source string       `yaml:"source"`
 			Images []CMakeImage `yaml:"images"`
+			Preset *struct {
+				Build             string `yaml:"build"`
+				ResolvedBinaryDir string `yaml:"binary-dir"`
+			} `yaml:"preset"`
 		} `yaml:"cmake"`
 	} `yaml:"build"`
 }
